@@ -1,0 +1,8 @@
+package:
+    name: plasma6-applets-kara
+    type: copr
+    url: https://copr.fedorainfracloud.org/coprs/deltacopy/plasma6-applets-kara
+    source: https://github.com/dhruv8sh/kara/archive/refs/tags/v$version.tar.gz
+    version: $version
+    update-required: $update-required
+    last-checked: $last-checked
