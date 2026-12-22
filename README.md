@@ -21,8 +21,3 @@
   #### Fedora Copr last build status
 
   [![Copr build status](https://copr.fedorainfracloud.org/coprs/deltacopy/plasma6-applets-kara/package/plasma6-applets-kara/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/deltacopy/plasma6-applets-kara/package/plasma6-applets-kara/)
-
- ## Latest version
-  <a href="https://github.com/dhruv8sh/kara/releases">
-    <img src="https://img.shields.io/badge/plasma6--applets--kara-1.1.0-orange" alt="plasma6--applets--kara-1.1.0">
-  </a>

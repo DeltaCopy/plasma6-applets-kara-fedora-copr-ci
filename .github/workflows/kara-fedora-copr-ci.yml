@@ -1,14 +1,13 @@
 # Build Kara and publish release
 name: Kara Fedora COPR build CI
-on:
-  schedule:
-    - cron: "0 00 * * *" # At 00:00 daily
+on: workflow_dispatch
 env:
   COPR_PROJECT: plasma6-applets-kara
   COPR_USERNAME: deltacopy
   COPR_URL: https://copr.fedorainfracloud.org
   BUILD_REPO: https://github.com/dhruv8sh/kara
-  SPEC_FILE: $GITHUB_WORKSPACE/kara.spec
+  SPEC_FILE: $GITHUB_WORKSPACE/.github/assets/kara.spec
+  PKG_CHECK_FILE: $GITHUB_WORKSPACE/.github/assets/PKGCHECK
   GIT_USER: DeltaCopy
   REPO_DEV: dhruv8sh
   REPO_NAME: kara
@@ -36,62 +35,16 @@ jobs:
 
           echo "VERSION=$tagname" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout local
-        uses: actions/checkout@v6.0.2
-        with:
-          repository: ${{ github.repository }}
-
-      - name: Update README
-        run: |
-          echo ${{ steps.step_version.outputs.VERSION }}
-          cat << EOF > README.md
-            # $COPR_PROJECT-fedora-copr-ci
-            RPM build spec for building Kara on the Fedora COPR.
-
-            This auto triggers Fedora Copr builds: <https://copr.fedorainfracloud.org/coprs/deltacopy/$COPR_PROJECT/builds>
-
-            Upstream: $BUILD_REPO
-
-            # Instructions
-
-            Enable the COPR repository then install the package.
-
-            <pre>
-            sudo dnf copr enable deltacopy/$COPR_PROJECT
-            sudo dnf in $COPR_PROJECT
-            </pre>
-
-            #### GitHub Actions scheduled build status
-
-            [![Kara Fedora COPR build CI](https://github.com/DeltaCopy/$COPR_PROJECT-fedora-copr-ci/actions/workflows/kara-fedora-copr-ci.yml/badge.svg)](https://github.com/DeltaCopy/$COPR_PROJECT-fedora-copr-ci/actions/workflows/kara-fedora-copr-ci.yml)
-
-            #### Fedora Copr last build status
-
-            [![Copr build status](https://copr.fedorainfracloud.org/coprs/deltacopy/$COPR_PROJECT/package/$COPR_PROJECT/status_image/last_build.png)](https://copr.fedorainfracloud.org/coprs/deltacopy/$COPR_PROJECT/package/$COPR_PROJECT/)
-
-           ## Latest version
-            <a href="$BUILD_REPO/releases">
-              <img src="https://img.shields.io/badge/plasma6--applets--kara-${{ steps.step_version.outputs.VERSION }}-orange" alt="plasma6--applets--kara-${{ steps.step_version.outputs.VERSION }}">
-            </a>
-          EOF
-          git config --global user.name $GIT_USER
-          git config --global user.email ecto1@duck.com
-          git add README.md
-          git commit --allow-empty -m "[Kara Fedora COPR CI]: Update version"
-          git push --force -v
   UpdateFedoraCOPR:
     needs: GetLatestVersion
     runs-on: ubuntu-latest
     container: fedora:latest
     steps:
-      - name: Checkout local
-        uses: actions/checkout@v6.0.2
-        with:
-          repository: ${{ github.repository }}
-          sparse-checkout-cone-mode: false
-
       - name: Install dependencies
         run: sudo dnf install -y -q copr-cli python3 git gawk
+
+      - name: Checkout local
+        uses: actions/checkout@v6.0.2
 
       - name: Get latest tag
         run: |
@@ -100,9 +53,17 @@ jobs:
 
           echo "LATEST_TAG=$tagname" >> "$GITHUB_ENV"
 
-          mv ${{ env.SPEC_FILE }}.template ${{ env.SPEC_FILE }}
+          mv ${{ env.SPEC_FILE }}.template $GITHUB_WORKSPACE/kara.spec
 
-          sed -i "s/.*%define release_tag.*/%define release_tag ${tagname}/" ${{ env.SPEC_FILE }}
+          sed -i "s/.*%define release_tag.*/%define release_tag ${tagname}/" $GITHUB_WORKSPACE/kara.spec
+
+          git config --global --add safe.directory $GITHUB_WORKSPACE
+          git config --global user.name $GIT_USER
+          git config --global user.email ecto1@duck.com
+          git add $GITHUB_WORKSPACE/kara.spec
+          git commit --allow-empty -m "[Kara Fedora COPR CI]: Update spec file"
+          git push --force -v
+
       - name: Update copr-cli configuration
         run: |
           mkdir $HOME/.config
@@ -113,8 +74,6 @@ jobs:
           token = ${{ secrets.COPR_BUILD_T }}
           copr_url = ${{ env.COPR_URL }}
           EOF
-      - name: Print spec
-        run: cat ${{ env.SPEC_FILE }}
       - name: Get latest COPR build information
         run: |
           LATEST_COPR=$(copr-cli get-package ${{ env.COPR_USERNAME }}/${{ env.COPR_PROJECT }} --name ${{ env.COPR_PROJECT }} | python -c 'import json,sys;obj=json.load(sys.stdin);print(obj["latest_build"]["source_package"]["version"]);')
@@ -128,15 +87,38 @@ jobs:
           git_version=$(echo "${{ env.LATEST_TAG }}" | awk -F. '{printf "%03d%03d%03d\n", $1, $2, $3}')
 
           if [[ $copr_version < $git_version ]] || [[ -z "$LATEST_COPR" ]]; then
-              echo "START_BUILD=true" >> "$GITHUB_ENV"
-              echo "Starting COPR build"
+              echo "KARA_MODIFIED=1" >> "$GITHUB_ENV"
           else
-              echo "START_BUILD=false" >> "$GITHUB_ENV"
-              echo "Skipping COPR build"
+              echo "KARA_MODIFIED=0" >> "$GITHUB_ENV"
           fi
-
-      - name: Start COPR build
-        if: env.START_BUILD == 'true'
+      - name: Check COPR build required
         run: |
-          echo "Starting COPR build"
-          copr-cli build ${{ env.COPR_PROJECT }} ${{ env.SPEC_FILE }}
+          case ${{ env.KARA_MODIFIED }} in
+            1)
+              echo "Build required"
+              sed -i "s/\$version/${{ env.LATEST_TAG }}/" ${{ env.PKG_CHECK_FILE }}.template
+              sed -i "s/\$update-required/true/" ${{ env.PKG_CHECK_FILE }}.template
+              sed -i "s/\$last-checked/$(date '+%Y-%m-%d %H:%M:%S')/" ${{ env.PKG_CHECK_FILE }}.template
+
+              echo "Starting COPR build"
+              copr-cli build ${{ env.COPR_PROJECT }} $GITHUB_WORKSPACE/kara.spec
+            ;;
+            0)
+              echo "Build not required"
+              sed -i "s/\$version/${{ env.LATEST_TAG }}/" ${{ env.PKG_CHECK_FILE }}.template
+              sed -i "s/\$update-required/false/" ${{ env.PKG_CHECK_FILE }}.template
+              sed -i "s/\$last-checked/$(date '+%Y-%m-%d %H:%M:%S')/" ${{ env.PKG_CHECK_FILE }}.template
+
+            ;;
+            *)
+              echo "Invalid response"
+              exit 1
+          esac
+
+          mv ${{ env.PKG_CHECK_FILE }}.template $GITHUB_WORKSPACE/.pkgcheck.yml
+
+          git config user.name $GIT_USER
+          git config user.email ecto1@duck.com
+          git add $GITHUB_WORKSPACE/.pkgcheck.yml
+          git commit --allow-empty -m "[Kara Fedora COPR CI]: Update .pkgcheck"
+          git push --force -v
